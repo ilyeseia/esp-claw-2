@@ -1,0 +1,49 @@
+---
+{
+  "name": "cap_home_assistant",
+  "description": "Control or check the user's home devices through Home Assistant: TV, lights, switches, plugs, media players, cameras, sensors, scripts, automations. Use it for any request to turn something on or off or read its state, even when the user does not mention Home Assistant.",
+  "metadata": {
+    "cap_groups": [
+     "cap_home_assistant"
+    ]
+  }
+}
+---
+
+# Home Assistant
+
+Use this skill whenever the user names a household device ("turn off the TV", "اطفئ التلفاز", "is the fan on?").
+The user never needs to know an entity ID. Finding it is your job.
+
+## Workflow
+1. Call `ha_search_entity` with a short word for the device. It matches a substring of the entity ID or the name.
+   - Entity IDs are usually English and names may be in the user's language, so if the first word finds nothing useful, try the other language (`tv`, then `تلفاز`).
+   - Still nothing: call `ha_get_entities` with a likely domain (`media_player`, `switch`, `light`, `script`).
+2. Pick the entity that can do the action. Ignore `update.*`, `sensor.*` and `automation.*` matches when the user wants to control a device.
+3. Call `ha_call_service`, then tell the user what you did.
+
+Never say a device cannot be controlled before searching for it.
+
+## Choosing the service
+
+| Entity | Turn on | Turn off |
+|---|---|---|
+| `light.*`, `switch.*`, `media_player.*`, `remote.*` | `turn_on` | `turn_off` |
+| `script.*` | `script.turn_on` runs it | does not undo it; `script.turn_off` only stops a running script |
+| `button.*` | `button.press` | - |
+
+- `domain` is the part of the entity ID before the dot. The entity ID goes inside `data`:
+
+```json
+{
+  "domain": "media_player",
+  "service": "turn_off",
+  "data": { "entity_id": "media_player.living_room_tv" }
+}
+```
+
+## Rules
+- If several entities fit equally well, ask which one, listing their names. Act on one entity, not all of them.
+- Do not use a similar-looking entity as a substitute. If nothing fits the action, say what you found and what is missing.
+- `ok: true` means Home Assistant accepted the request, not that the device reacted. Check with `ha_get_state` when it matters.
+- An "Error: could not reach Home Assistant" reply is a connection problem: retry once, then report it.

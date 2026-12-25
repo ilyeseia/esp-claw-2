@@ -1214,7 +1214,7 @@ static const app_capability_group_info_t s_capability_group_infos[] = {
     { "cap_files", "Files", true },
 #endif
 #if CONFIG_APP_CLAW_CAP_SCHEDULER
-    { "cap_scheduler", "Scheduler", false },
+    { "cap_scheduler", "Scheduler", true },
 #endif
 #if CONFIG_APP_CLAW_CAP_LUA
     { "cap_lua", "Lua", true },
@@ -1232,19 +1232,19 @@ static const app_capability_group_info_t s_capability_group_infos[] = {
     { "claw_memory", "Memory", true },
 #endif
 #if CONFIG_APP_CLAW_CAP_LLM_INSPECT
-    { "cap_llm_inspect", "LLM Inspect", false },
+    { "cap_llm_inspect", "LLM Inspect", true },
 #endif
 #if CONFIG_APP_CLAW_CAP_HTTP_REQUEST
-    { "cap_http_request", "HTTP Request", false },
+    { "cap_http_request", "HTTP Request", true },
 #endif
 #if CONFIG_APP_CLAW_CAP_HOME_ASSISTANT
-    { "cap_home_assistant", "Home Assistant", false },
+    { "cap_home_assistant", "Home Assistant", true },
 #endif
 #if CONFIG_APP_CLAW_CAP_HARDWARE
-    { "cap_hardware", "Hardware", false },
+    { "cap_hardware", "Hardware", true },
 #endif
 #if CONFIG_APP_CLAW_CAP_WEB_SEARCH
-    { "cap_web_search", "Web Search", false },
+    { "cap_web_search", "Web Search", true },
 #endif
 #if CONFIG_APP_CLAW_CAP_MQTT
     { "cap_mqtt", "MQTT", false },
@@ -1265,7 +1265,7 @@ static const app_capability_group_info_t s_capability_group_infos[] = {
     { "cap_ssh", "SSH", false },
 #endif
 #if CONFIG_APP_CLAW_CAP_ROUTER_MGR
-    { "cap_router_mgr", "Router Manager", false },
+    { "cap_router_mgr", "Router Manager", true },
 #endif
 #if CONFIG_APP_CLAW_CAP_SESSION_MGR
     { "cap_session_mgr", "Session Manager", false },
