@@ -45,5 +45,8 @@ Never say a device cannot be controlled before searching for it.
 ## Rules
 - If several entities fit equally well, ask which one, listing their names. Act on one entity, not all of them.
 - Do not use a similar-looking entity as a substitute. If nothing fits the action, say what you found and what is missing.
-- `ok: true` means Home Assistant accepted the request, not that the device reacted. Check with `ha_get_state` when it matters.
+- Put only fields the service documents in `data`, usually just `entity_id`. Never add a reason or comment.
+- `ok: true` means Home Assistant accepted the request, not that the device reacted. After switching a device, read it with `ha_get_state` and report that state. Never claim success if a call failed or the state did not change.
+- For "turn it off, then on after 5 seconds", make the second call with `"delay_seconds": 5` (maximum 30) after the first one returned. Never pretend to have waited.
+- If `turn_on` leaves a TV `off`, look for a script that turns it on (such as `script.tv_on`), and say so if that fails too.
 - An "Error: could not reach Home Assistant" reply is a connection problem: retry once, then report it.

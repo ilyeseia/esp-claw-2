@@ -16,6 +16,8 @@
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "cap_home_assistant";
 
@@ -23,6 +25,7 @@ static const char *TAG = "cap_home_assistant";
 #define CAP_HA_TOKEN_MAX        320  /* matches APP_CLAW_STR_LEN */
 #define CAP_HA_IDENTIFIER_MAX   96   /* generous for a Home Assistant entity_id/domain/service */
 #define CAP_HA_TIMEOUT_MS       8000
+#define CAP_HA_MAX_DELAY_S      30   /* also in the ha_call_service schema */
 #define CAP_HA_MAX_RESPONSE     (48 * 1024)  /* /api/states on a large install can be sizeable */
 #define CAP_HA_MAX_ENTITIES_OUT 40            /* cap what actually reaches the LLM's context */
 
@@ -470,6 +473,7 @@ static esp_err_t cap_ha_call_service_execute(const char *input_json,
     const char *domain = NULL;
     const char *service = NULL;
     cJSON *data_item = NULL;
+    cJSON *delay_item = NULL;
     char path[CAP_HA_IDENTIFIER_MAX * 2 + 32];
     char *body_str = NULL;
     char *response_body = NULL;
@@ -501,6 +505,16 @@ static esp_err_t cap_ha_call_service_execute(const char *input_json,
         snprintf(output, output_size, "Error: 'data' must be a JSON object if provided");
         return ESP_ERR_INVALID_ARG;
     }
+    /* Models add a "reason" of their own; Home Assistant rejects unknown fields with HTTP 400. */
+    cJSON_DeleteItemFromObject(data_item, "reason");
+
+    delay_item = cJSON_GetObjectItem(input, "delay_seconds");
+    if (delay_item && (!cJSON_IsNumber(delay_item) || !(delay_item->valuedouble >= 0) ||
+                       delay_item->valuedouble > CAP_HA_MAX_DELAY_S)) {
+        cJSON_Delete(input);
+        snprintf(output, output_size, "Error: 'delay_seconds' must be a number from 0 to %d", CAP_HA_MAX_DELAY_S);
+        return ESP_ERR_INVALID_ARG;
+    }
 
     snprintf(path, sizeof(path), "/api/services/%s/%s", domain, service);
     {
@@ -517,6 +531,9 @@ static esp_err_t cap_ha_call_service_execute(const char *input_json,
         return ESP_ERR_NO_MEM;
     }
 
+    if (delay_item) {
+        vTaskDelay(pdMS_TO_TICKS((uint32_t)(delay_item->valuedouble * 1000)));
+    }
     ESP_LOGI(TAG, "HA service call: %s.%s", domain, service);
     err = cap_ha_request(path, body_str, &response_body, &status);
     cJSON_free(body_str);
@@ -527,7 +544,9 @@ static esp_err_t cap_ha_call_service_execute(const char *input_json,
     }
     if (status < 200 || status >= 300) {
         free(response_body);
-        snprintf(output, output_size, "Error: Home Assistant returned HTTP %d for %s.%s", status, domain, service);
+        snprintf(output, output_size, "Error: Home Assistant returned HTTP %d for %s.%s%s", status, domain, service,
+                 status == 400 ? ". The service does not exist or 'data' has a field it does not accept; "
+                 "retry with only entity_id in 'data'" : "");
         cJSON_Delete(input);
         return ESP_FAIL;
     }
@@ -587,7 +606,12 @@ static const claw_cap_descriptor_t s_ha_descriptors[] = {
         .cap_flags = CLAW_CAP_FLAG_CALLABLE_BY_LLM,
         .input_schema_json =
         "{\"type\":\"object\",\"properties\":{\"domain\":{\"type\":\"string\"},"
-        "\"service\":{\"type\":\"string\"},\"data\":{\"type\":\"object\"}},"
+        "\"service\":{\"type\":\"string\"},"
+        "\"data\":{\"type\":\"object\",\"description\":\"Only fields this service documents. "
+        "Never add a reason or comment: unknown fields are rejected.\","
+        "\"properties\":{\"entity_id\":{\"type\":\"string\"}}},"
+        "\"delay_seconds\":{\"type\":\"number\",\"minimum\":0,\"maximum\":30,"
+        "\"description\":\"Wait this long before calling the service.\"}},"
         "\"required\":[\"domain\",\"service\"]}",
         .execute = cap_ha_call_service_execute,
     },
