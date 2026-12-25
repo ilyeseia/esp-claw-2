@@ -413,6 +413,7 @@ static esp_err_t cap_ha_get_state_execute(const char *input_json,
     }
     snprintf(path, sizeof(path), "/api/states/%s", entity_id);
     cJSON_Delete(input);
+    entity_id = path + strlen("/api/states/");  /* the parsed copy was just freed */
 
     err = cap_ha_request(path, NULL, &body, &status);
     if (err != ESP_OK) {
@@ -510,8 +511,8 @@ static esp_err_t cap_ha_call_service_execute(const char *input_json,
         body_str = cJSON_PrintUnformatted(data_item ? data_item : owned_empty);
         cJSON_Delete(owned_empty);
     }
-    cJSON_Delete(input);
     if (!body_str) {
+        cJSON_Delete(input);
         snprintf(output, output_size, "Error: out of memory");
         return ESP_ERR_NO_MEM;
     }
@@ -520,16 +521,19 @@ static esp_err_t cap_ha_call_service_execute(const char *input_json,
     err = cap_ha_request(path, body_str, &response_body, &status);
     cJSON_free(body_str);
     if (err != ESP_OK) {
+        cJSON_Delete(input);
         snprintf(output, output_size, "Error: could not reach Home Assistant (%s)", esp_err_to_name(err));
         return err;
     }
     if (status < 200 || status >= 300) {
         free(response_body);
         snprintf(output, output_size, "Error: Home Assistant returned HTTP %d for %s.%s", status, domain, service);
+        cJSON_Delete(input);
         return ESP_FAIL;
     }
     snprintf(output, output_size, "{\"ok\":true,\"domain\":\"%s\",\"service\":\"%s\",\"status\":%d}",
              domain, service, status);
+    cJSON_Delete(input);
     free(response_body);
     return ESP_OK;
 }
