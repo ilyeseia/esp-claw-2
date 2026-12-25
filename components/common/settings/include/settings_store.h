@@ -40,6 +40,7 @@ esp_err_t settings_store_set_string(const char *key, const char *value);
  */
 esp_err_t settings_store_set_strings(const settings_store_kv_t *items, size_t count);
 esp_err_t settings_store_erase_key(const char *key);
+esp_err_t settings_store_erase_all(void);
 esp_err_t settings_store_commit(void);
 
 #ifdef __cplusplus

@@ -1,12 +1,11 @@
 ---
 {
   "name": "cap_web_search",
-  "description": "Search the public web for current information through the configured provider (SearXNG, Tavily, or Brave).",
+  "description": "Search the public web for current information through the configured provider (SearXNG, Tavily, Brave, or Bocha).",
   "metadata": {
     "cap_groups": [
-      "cap_web_search"
-    ],
-    "manage_mode": "readonly"
+     "cap_web_search"
+    ]
   }
 }
 ---
@@ -25,10 +24,10 @@ Use this skill when the user needs current public web information that should be
 - `web_search`: search the web with the configured provider and return concise formatted results.
 
 ## Provider behavior
-- The active provider is controlled by the `search_provider` setting: `auto`, `searxng`, `tavily`, or `brave`.
-- In `auto` mode (the default), the runtime prefers a configured self-hosted `SearXNG` instance first, then falls back to `Tavily`, then `Brave`.
-- When `search_provider` is explicitly set to `searxng`, `tavily`, or `brave`, that provider is used — with no silent fallback to another provider if its key/URL is missing.
-- If no provider ends up configured (no SearXNG URL and no Tavily/Brave key), the capability returns an error instead of search results.
+- The active provider is controlled by the `search_provider` setting: `auto`, `searxng`, `tavily`, `brave`, or `bocha`.
+- In `auto` mode (the default), the runtime prefers a configured self-hosted `SearXNG` instance first, then falls back to `Tavily`, `Brave`, then `Bocha`.
+- When `search_provider` is explicitly set to `searxng`, `tavily`, `brave`, or `bocha`, that provider is used — with no silent fallback to another provider if its key/URL is missing.
+- If no provider ends up configured (no SearXNG URL and no Tavily/Brave/Bocha key), the capability returns an error instead of search results.
 - Results are normalized to the same title/URL/snippet format regardless of which provider answered.
 
 ## Calling rules
@@ -54,7 +53,7 @@ Use this skill when the user needs current public web information that should be
   - short snippet/content
 - If no result is found, the output is `No web results found.`
 - Common error strings include:
-  - `Error: no search provider credentials configured`
+  - `Error: selected search provider has no API key`
   - `Error: invalid input JSON`
   - `Error: missing query`
   - `Error: search request failed (...)`
