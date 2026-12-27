@@ -549,6 +549,9 @@ static esp_err_t app_cap_register_im_tg(const app_claw_config_t *config,
                         }),
                         TAG, "Failed to set Telegram attachment config");
 
+    ESP_RETURN_ON_ERROR(cap_im_tg_set_allowed_user(config->tg_allowed_user_id),
+                        TAG, "Failed to set Telegram allowed user");
+
     if (config->tg_bot_token[0]) {
         ESP_RETURN_ON_ERROR(cap_im_tg_set_token(config->tg_bot_token),
                             TAG, "Failed to set Telegram bot token");

@@ -185,6 +185,7 @@ static void main_copy_claw_to_app_config(const app_claw_config_t *src, app_confi
     strlcpy(dst->feishu_app_id, src->feishu_app_id, sizeof(dst->feishu_app_id));
     strlcpy(dst->feishu_app_secret, src->feishu_app_secret, sizeof(dst->feishu_app_secret));
     strlcpy(dst->tg_bot_token, src->tg_bot_token, sizeof(dst->tg_bot_token));
+    strlcpy(dst->tg_allowed_user_id, src->tg_allowed_user_id, sizeof(dst->tg_allowed_user_id));
     strlcpy(dst->wechat_token, src->wechat_token, sizeof(dst->wechat_token));
     strlcpy(dst->wechat_base_url, src->wechat_base_url, sizeof(dst->wechat_base_url));
     strlcpy(dst->wechat_cdn_base_url, src->wechat_cdn_base_url, sizeof(dst->wechat_cdn_base_url));

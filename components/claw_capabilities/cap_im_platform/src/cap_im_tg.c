@@ -70,6 +70,7 @@ typedef struct {
 
 typedef struct {
     char bot_token[192];
+    char allowed_user_id[24];
     char attachment_root_dir[128];
     size_t max_inbound_file_bytes;
     bool enable_inbound_attachments;
@@ -655,6 +656,12 @@ static void cap_im_tg_handle_update(cJSON *update_json)
         sender_id[0] = '\0';
     }
     snprintf(message_id, sizeof(message_id), "%" PRId64, (int64_t)message_id_json->valuedouble);
+
+    /* Compare the sender, not the chat: in a group the chat ID covers everyone. */
+    if (s_tg.allowed_user_id[0] && strcmp(sender_id, s_tg.allowed_user_id) != 0) {
+        ESP_LOGW(TAG, "Telegram message=%s ignored: sender not allowed", message_id);
+        return;
+    }
 
     caption = cJSON_GetStringValue(cJSON_GetObjectItem(message_json, "caption"));
     photo_json = cap_im_tg_select_best_photo(message_json);
@@ -1436,6 +1443,24 @@ esp_err_t cap_im_tg_set_token(const char *bot_token)
     s_tg.next_update_id = 0;
     memset(s_tg.seen_update_keys, 0, sizeof(s_tg.seen_update_keys));
     s_tg.seen_update_idx = 0;
+    return ESP_OK;
+}
+
+esp_err_t cap_im_tg_set_allowed_user(const char *user_id)
+{
+    if (!s_tg_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* Refuse an ID that does not fit: a truncated one would lock the owner out silently. */
+    if (!user_id || strlen(user_id) >= sizeof(s_tg.allowed_user_id)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    strlcpy(s_tg.allowed_user_id, user_id, sizeof(s_tg.allowed_user_id));
+    if (!user_id[0]) {
+        ESP_LOGW(TAG, "No allowed Telegram user set: anyone who finds the bot can command it");
+    }
     return ESP_OK;
 }
 

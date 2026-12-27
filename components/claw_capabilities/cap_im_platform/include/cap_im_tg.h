@@ -23,6 +23,8 @@ typedef struct {
 
 esp_err_t cap_im_tg_register_group(void);
 esp_err_t cap_im_tg_set_token(const char *bot_token);
+/* Only this numeric Telegram user ID may talk to the bot; empty lets anyone in. */
+esp_err_t cap_im_tg_set_allowed_user(const char *user_id);
 esp_err_t cap_im_tg_set_attachment_config(
     const cap_im_tg_attachment_config_t *config);
 esp_err_t cap_im_tg_start(void);
