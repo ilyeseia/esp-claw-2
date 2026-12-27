@@ -11,10 +11,12 @@ Talks to a real Home Assistant instance over its REST API
 (https://developers.home-assistant.io/docs/api/rest/) using a long-lived access token.
 
 **Tools exposed to the AI** (family `home_assistant`):
-- `ha_get_entities` — `GET /api/states`, optionally filtered by domain, capped at 40 entities
+- `ha_get_entities` — `GET /api/states`, optionally filtered by domain, capped at 120 entities
   in the response.
-- `ha_get_state` — `GET /api/states/<entity_id>`.
+- `ha_get_state` — `GET /api/states/<entity_id>`, with attributes (camera tokens removed).
+- `ha_list_services` — `GET /api/services`: every domain, or one domain's services and fields.
 - `ha_call_service` — `POST /api/services/<domain>/<service>` with an optional JSON body.
+  Refuses an unknown `entity_id`; `return_response` returns the service's data.
 - `ha_search_entity` — substring search over the entity list.
 
 **Setup**: Web UI → "Home Assistant" page (or `/api/config` group `home_assistant`) — enable
@@ -29,7 +31,7 @@ Takes effect after a restart (the capability's config is applied once at boot, n
 - Real TLS certificate validation via `esp_crt_bundle_attach` whenever the base URL is `https://`.
 - The token is sent only as a Bearer header and is never logged; request logging includes
   only the path and HTTP status.
-- Every HTTP call has an 8-second timeout, and response bodies are size-capped (48KB) to
+- Every HTTP call has an 8-second timeout, and response bodies are size-capped (1MB, in PSRAM) to
   bound memory use.
 - Like every other secret in this build (LLM API keys, MQTT password, WireGuard private key),
   the token is stored in the same plaintext `app_config_t`/NVS blob and is therefore readable

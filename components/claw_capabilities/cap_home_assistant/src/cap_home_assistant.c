@@ -26,8 +26,8 @@ static const char *TAG = "cap_home_assistant";
 #define CAP_HA_IDENTIFIER_MAX   96   /* generous for a Home Assistant entity_id/domain/service */
 #define CAP_HA_TIMEOUT_MS       8000
 #define CAP_HA_MAX_DELAY_S      30   /* also in the ha_call_service schema */
-#define CAP_HA_MAX_RESPONSE     (48 * 1024)  /* /api/states on a large install can be sizeable */
-#define CAP_HA_MAX_ENTITIES_OUT 40            /* cap what actually reaches the LLM's context */
+#define CAP_HA_MAX_RESPONSE     (1024 * 1024) /* PSRAM; ~100 entities already make /api/states 47 KB */
+#define CAP_HA_MAX_ENTITIES_OUT 120           /* cap what actually reaches the LLM's context */
 
 typedef struct {
     bool enabled;
@@ -193,7 +193,9 @@ static esp_err_t cap_ha_request(const char *path, const char *body, char **out_b
     esp_http_client_cleanup(client);
     ESP_LOGI(TAG, "HA response: %s -> HTTP %d", path, *out_status);
 
-    if (err != ESP_OK) {
+    /* A rejected token makes esp_http_client return ESP_ERR_NOT_SUPPORTED: Home Assistant's 401 has
+     * no WWW-Authenticate header. It is an answer, not a transport failure. */
+    if (err != ESP_OK && *out_status != 401) {
         free(buf.data);
         return err;
     }
@@ -214,6 +216,53 @@ static bool cap_ha_not_configured(char *output, size_t output_size)
     return false;
 }
 
+/* Turns a failed cap_ha_request() into a message the agent can act on. Returns false when the request
+ * succeeded; otherwise fills `output`, frees and clears *body, and returns true. */
+static bool cap_ha_request_failed(esp_err_t err, int status, char **body, char *output, size_t output_size)
+{
+    if (err == ESP_ERR_HTTP_CONNECT) {
+        snprintf(output, output_size, "Error: could not reach Home Assistant. It is offline, restarting, "
+                 "or its address changed");
+        return true;
+    }
+    if (err != ESP_OK) {
+        snprintf(output, output_size, "Error: Home Assistant did not finish answering (%s). An action may still "
+                 "have run: check the state before retrying", esp_err_to_name(err));
+        return true;
+    }
+    if (status >= 200 && status < 300) {
+        return false;
+    }
+    if (status == 401) {
+        snprintf(output, output_size, "Error: Home Assistant rejected the access token (HTTP 401). The user must "
+                 "create a new long-lived token and save it on the Home Assistant settings page");
+    } else {
+        cJSON *root = cJSON_Parse(*body);
+        const char *message = cap_ha_json_str(root, "message");
+        snprintf(output, output_size, "Error: Home Assistant returned HTTP %d%s%s", status,
+                 message ? ": " : "", message ? message : "");
+        cJSON_Delete(root);
+    }
+    free(*body);
+    *body = NULL;
+    return true;
+}
+
+/* Prints `root` into `output` and deletes it. */
+static esp_err_t cap_ha_output_json(cJSON *root, char *output, size_t output_size)
+{
+    char *text = cJSON_PrintUnformatted(root);
+
+    cJSON_Delete(root);
+    if (!text) {
+        snprintf(output, output_size, "Error: out of memory");
+        return ESP_ERR_NO_MEM;
+    }
+    strlcpy(output, text, output_size);
+    cJSON_free(text);
+    return ESP_OK;
+}
+
 /* Shared by ha_get_entities and ha_search_entity: fetches /api/states and returns the parsed array
  * (caller must cJSON_Delete it), or NULL with `output` already filled in on failure. */
 static cJSON *cap_ha_fetch_states(char *output, size_t output_size)
@@ -222,13 +271,7 @@ static cJSON *cap_ha_fetch_states(char *output, size_t output_size)
     int status = 0;
     esp_err_t err = cap_ha_request("/api/states", NULL, &body, &status);
 
-    if (err != ESP_OK) {
-        snprintf(output, output_size, "Error: could not reach Home Assistant (%s)", esp_err_to_name(err));
-        return NULL;
-    }
-    if (status != 200) {
-        snprintf(output, output_size, "Error: Home Assistant returned HTTP %d", status);
-        free(body);
+    if (cap_ha_request_failed(err, status, &body, output, output_size)) {
         return NULL;
     }
     cJSON *root = cJSON_Parse(body);
@@ -312,15 +355,7 @@ static esp_err_t cap_ha_get_entities_execute(const char *input_json,
     cJSON_AddNumberToObject(envelope, "total_matching", total);
     cJSON_AddBoolToObject(envelope, "truncated", total > included);
     cJSON_AddItemToObject(envelope, "entities", result);
-    char *text = cJSON_PrintUnformatted(envelope);
-    cJSON_Delete(envelope);
-    if (!text) {
-        snprintf(output, output_size, "Error: out of memory");
-        return ESP_ERR_NO_MEM;
-    }
-    strlcpy(output, text, output_size);
-    cJSON_free(text);
-    return ESP_OK;
+    return cap_ha_output_json(envelope, output, output_size);
 }
 
 static esp_err_t cap_ha_search_entity_execute(const char *input_json,
@@ -381,15 +416,7 @@ static esp_err_t cap_ha_search_entity_execute(const char *input_json,
     cJSON_Delete(states);
     cJSON_Delete(input);
 
-    char *text = cJSON_PrintUnformatted(result);
-    cJSON_Delete(result);
-    if (!text) {
-        snprintf(output, output_size, "Error: out of memory");
-        return ESP_ERR_NO_MEM;
-    }
-    strlcpy(output, text, output_size);
-    cJSON_free(text);
-    return ESP_OK;
+    return cap_ha_output_json(result, output, output_size);
 }
 
 static esp_err_t cap_ha_get_state_execute(const char *input_json,
@@ -419,18 +446,12 @@ static esp_err_t cap_ha_get_state_execute(const char *input_json,
     entity_id = path + strlen("/api/states/");  /* the parsed copy was just freed */
 
     err = cap_ha_request(path, NULL, &body, &status);
-    if (err != ESP_OK) {
-        snprintf(output, output_size, "Error: could not reach Home Assistant (%s)", esp_err_to_name(err));
-        return err;
-    }
-    if (status == 404) {
+    if (err == ESP_OK && status == 404) {
         free(body);
         snprintf(output, output_size, "Error: no such entity '%s'", entity_id);
         return ESP_ERR_NOT_FOUND;
     }
-    if (status != 200) {
-        free(body);
-        snprintf(output, output_size, "Error: Home Assistant returned HTTP %d", status);
+    if (cap_ha_request_failed(err, status, &body, output, output_size)) {
         return ESP_FAIL;
     }
 
@@ -443,26 +464,118 @@ static esp_err_t cap_ha_get_state_execute(const char *input_json,
     const char *state = cap_ha_json_str(entity, "state");
     cJSON *attributes = cJSON_GetObjectItem(entity, "attributes");
     const char *friendly_name = attributes ? cap_ha_json_str(attributes, "friendly_name") : NULL;
-    const char *unit = attributes ? cap_ha_json_str(attributes, "unit_of_measurement") : NULL;
 
     cJSON *result = cJSON_CreateObject();
     cJSON_AddStringToObject(result, "entity_id", entity_id);
     cJSON_AddStringToObject(result, "state", state ? state : "unknown");
     cJSON_AddStringToObject(result, "name", friendly_name ? friendly_name : entity_id);
-    if (unit) {
-        cJSON_AddStringToObject(result, "unit_of_measurement", unit);
-    }
+    /* Both carry a live camera/media access token, which must not reach the LLM. */
+    cJSON_DeleteItemFromObject(attributes, "access_token");
+    cJSON_DeleteItemFromObject(attributes, "entity_picture");
+    cJSON_AddItemToObject(result, "attributes", cJSON_DetachItemFromObject(entity, "attributes"));
     cJSON_Delete(entity);
+    return cap_ha_output_json(result, output, output_size);
+}
 
-    char *text = cJSON_PrintUnformatted(result);
-    cJSON_Delete(result);
-    if (!text) {
-        snprintf(output, output_size, "Error: out of memory");
-        return ESP_ERR_NO_MEM;
+/* Home Assistant answers 200 to an action on an entity that does not exist, which would read as
+ * success. Values that are not one entity id ("all", a comma list) are left to Home Assistant. */
+static esp_err_t cap_ha_check_entity(const cJSON *item, char *output, size_t output_size)
+{
+    char path[CAP_HA_IDENTIFIER_MAX + 32];
+    char *body = NULL;
+    int status = 0;
+
+    if (!cJSON_IsString(item) || !strchr(item->valuestring, '.') ||
+            !cap_ha_identifier_valid(item->valuestring, true)) {
+        return ESP_OK;
     }
-    strlcpy(output, text, output_size);
-    cJSON_free(text);
+    snprintf(path, sizeof(path), "/api/states/%s", item->valuestring);
+    esp_err_t err = cap_ha_request(path, NULL, &body, &status);
+    if (err == ESP_OK && status == 404) {
+        free(body);
+        snprintf(output, output_size, "Error: no such entity '%s'. Nothing was done; use ha_search_entity",
+                 item->valuestring);
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (cap_ha_request_failed(err, status, &body, output, output_size)) {
+        return ESP_FAIL;
+    }
+    free(body);
     return ESP_OK;
+}
+
+static esp_err_t cap_ha_list_services_execute(const char *input_json,
+                                              const claw_cap_call_context_t *ctx,
+                                              char *output, size_t output_size)
+{
+    static const char marker[] = "{\"domain\":\"";
+    cJSON *input = NULL;
+    const char *domain = NULL;
+    const char *service = NULL;
+    char *body = NULL;
+    int status = 0;
+    esp_err_t err;
+
+    (void)ctx;
+    if (cap_ha_not_configured(output, output_size)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    input = cJSON_Parse(input_json);
+    domain = cap_ha_json_str(input, "domain");
+    service = cap_ha_json_str(input, "service");
+
+    err = cap_ha_request("/api/services", NULL, &body, &status);
+    if (cap_ha_request_failed(err, status, &body, output, output_size)) {
+        cJSON_Delete(input);
+        return ESP_FAIL;
+    }
+
+    cJSON *result = cJSON_CreateObject();
+    /* The body is several hundred KB, so parse one {"domain":..,"services":{..}} object at a time. */
+    for (const char *p = strstr(body, marker); p; p = strstr(p, marker)) {
+        const char *end = NULL;
+        cJSON *entry = cJSON_ParseWithOpts(p, &end, false);
+        const char *name = cap_ha_json_str(entry, "domain");
+        cJSON *services = cJSON_GetObjectItem(entry, "services");
+
+        if (!name || !cJSON_IsObject(services)) {
+            cJSON_Delete(entry);
+            p++;
+            continue;
+        }
+        if (!domain) {
+            cJSON *names = cJSON_AddArrayToObject(result, name);
+            cJSON *item = NULL;
+            cJSON_ArrayForEach(item, services) {
+                cJSON_AddItemToArray(names, cJSON_CreateString(item->string));
+            }
+        } else if (strcmp(name, domain) == 0) {
+            cJSON *item = NULL;
+            cJSON_ArrayForEach(item, services) {
+                if (service && strcmp(item->string, service) == 0) {
+                    cJSON_AddItemToObject(result, item->string, cJSON_Duplicate(item, true));
+                } else if (!service) {
+                    cJSON *fields = cJSON_AddArrayToObject(result, item->string);
+                    cJSON *field = NULL;
+                    cJSON_ArrayForEach(field, cJSON_GetObjectItem(item, "fields")) {
+                        cJSON_AddItemToArray(fields, cJSON_CreateString(field->string));
+                    }
+                }
+            }
+        }
+        cJSON_Delete(entry);
+        p = end;
+    }
+    free(body);
+    cJSON_Delete(input);
+
+    if (!result || !result->child) {
+        cJSON_Delete(result);
+        snprintf(output, output_size, "Error: no such domain or service in Home Assistant. Call "
+                 "ha_list_services with no arguments to see them all");
+        return ESP_ERR_NOT_FOUND;
+    }
+    return cap_ha_output_json(result, output, output_size);
 }
 
 static esp_err_t cap_ha_call_service_execute(const char *input_json,
@@ -474,7 +587,9 @@ static esp_err_t cap_ha_call_service_execute(const char *input_json,
     const char *service = NULL;
     cJSON *data_item = NULL;
     cJSON *delay_item = NULL;
-    char path[CAP_HA_IDENTIFIER_MAX * 2 + 32];
+    cJSON *entity_item = NULL;
+    bool want_response = false;
+    char path[CAP_HA_IDENTIFIER_MAX * 2 + 48];
     char *body_str = NULL;
     char *response_body = NULL;
     int status = 0;
@@ -516,7 +631,25 @@ static esp_err_t cap_ha_call_service_execute(const char *input_json,
         return ESP_ERR_INVALID_ARG;
     }
 
-    snprintf(path, sizeof(path), "/api/services/%s/%s", domain, service);
+    entity_item = cJSON_GetObjectItem(data_item, "entity_id");
+    err = cap_ha_check_entity(entity_item, output, output_size);
+    if (cJSON_IsArray(entity_item)) {
+        cJSON *item = NULL;
+        cJSON_ArrayForEach(item, entity_item) {
+            err = cap_ha_check_entity(item, output, output_size);
+            if (err != ESP_OK) {
+                break;
+            }
+        }
+    }
+    if (err != ESP_OK) {
+        cJSON_Delete(input);
+        return err;
+    }
+
+    want_response = cJSON_IsTrue(cJSON_GetObjectItem(input, "return_response"));
+    snprintf(path, sizeof(path), "/api/services/%s/%s%s", domain, service,
+             want_response ? "?return_response" : "");
     {
         /* Always printed via cJSON's own allocator (never strdup()) so it is always freed with
          * cJSON_free() below — mixing allocators here was a real bug caught in review elsewhere in
@@ -537,24 +670,28 @@ static esp_err_t cap_ha_call_service_execute(const char *input_json,
     ESP_LOGI(TAG, "HA service call: %s.%s", domain, service);
     err = cap_ha_request(path, body_str, &response_body, &status);
     cJSON_free(body_str);
-    if (err != ESP_OK) {
-        cJSON_Delete(input);
-        snprintf(output, output_size, "Error: could not reach Home Assistant (%s)", esp_err_to_name(err));
-        return err;
-    }
-    if (status < 200 || status >= 300) {
-        free(response_body);
-        snprintf(output, output_size, "Error: Home Assistant returned HTTP %d for %s.%s%s", status, domain, service,
-                 status == 400 ? ". The service does not exist or 'data' has a field it does not accept; "
-                 "retry with only entity_id in 'data'" : "");
+    if (cap_ha_request_failed(err, status, &response_body, output, output_size)) {
+        if (status == 400) {
+            strlcat(output, ". The service does not exist or 'data' has a field it does not accept: "
+                    "check with ha_list_services", output_size);
+        }
         cJSON_Delete(input);
         return ESP_FAIL;
     }
-    snprintf(output, output_size, "{\"ok\":true,\"domain\":\"%s\",\"service\":\"%s\",\"status\":%d}",
-             domain, service, status);
+
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "ok", true);
+    cJSON_AddStringToObject(result, "domain", domain);
+    cJSON_AddStringToObject(result, "service", service);
+    cJSON_AddNumberToObject(result, "status", status);
+    if (want_response) {
+        cJSON *root = cJSON_Parse(response_body);
+        cJSON_AddItemToObject(result, "response", cJSON_DetachItemFromObject(root, "service_response"));
+        cJSON_Delete(root);
+    }
     cJSON_Delete(input);
     free(response_body);
-    return ESP_OK;
+    return cap_ha_output_json(result, output, output_size);
 }
 
 static const claw_cap_descriptor_t s_ha_descriptors[] = {
@@ -587,13 +724,27 @@ static const claw_cap_descriptor_t s_ha_descriptors[] = {
         .id = "ha_get_state",
         .name = "ha_get_state",
         .family = "home_assistant",
-        .description = "Get the current state of one Home Assistant entity by its exact entity_id "
-                       "(e.g. \"sensor.living_room_temperature\").",
+        .description = "Get the current state and attributes (brightness, target temperature, "
+                       "available sources...) of one Home Assistant entity by its exact entity_id.",
         .kind = CLAW_CAP_KIND_CALLABLE,
         .cap_flags = CLAW_CAP_FLAG_CALLABLE_BY_LLM,
         .input_schema_json =
         "{\"type\":\"object\",\"properties\":{\"entity_id\":{\"type\":\"string\"}},\"required\":[\"entity_id\"]}",
         .execute = cap_ha_get_state_execute,
+    },
+    {
+        .id = "ha_list_services",
+        .name = "ha_list_services",
+        .family = "home_assistant",
+        .description = "List the actions Home Assistant and its installed integrations offer. No "
+                       "arguments: every domain and its services. With domain: the fields of each "
+                       "service. With domain and service: full details of that service.",
+        .kind = CLAW_CAP_KIND_CALLABLE,
+        .cap_flags = CLAW_CAP_FLAG_CALLABLE_BY_LLM,
+        .input_schema_json =
+        "{\"type\":\"object\",\"properties\":{\"domain\":{\"type\":\"string\"},"
+        "\"service\":{\"type\":\"string\"}}}",
+        .execute = cap_ha_list_services_execute,
     },
     {
         .id = "ha_call_service",
@@ -610,6 +761,8 @@ static const claw_cap_descriptor_t s_ha_descriptors[] = {
         "\"data\":{\"type\":\"object\",\"description\":\"Only fields this service documents. "
         "Never add a reason or comment: unknown fields are rejected.\","
         "\"properties\":{\"entity_id\":{\"type\":\"string\"}}},"
+        "\"return_response\":{\"type\":\"boolean\",\"description\":\"Set true only for services that "
+        "return data, such as todo.get_items or weather.get_forecasts.\"},"
         "\"delay_seconds\":{\"type\":\"number\",\"minimum\":0,\"maximum\":30,"
         "\"description\":\"Wait this long before calling the service.\"}},"
         "\"required\":[\"domain\",\"service\"]}",

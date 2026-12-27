@@ -16,9 +16,10 @@ extern "C" {
 /*
  * cap_home_assistant: talks to a Home Assistant instance's real REST API
  * (https://developers.home-assistant.io/docs/api/rest/) with a long-lived access token, exposed as
- * four claw_cap tools:
+ * five claw_cap tools:
  *   - ha_get_entities  : GET  /api/states                    (optionally filtered by domain)
  *   - ha_get_state     : GET  /api/states/<entity_id>
+ *   - ha_list_services : GET  /api/services                  (what every integration can do)
  *   - ha_call_service  : POST /api/services/<domain>/<service> with a JSON body
  *   - ha_search_entity : substring search over ha_get_entities' result
  *

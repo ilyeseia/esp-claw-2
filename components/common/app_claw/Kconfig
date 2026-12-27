@@ -176,7 +176,7 @@ menu "App Claw Config"
             bool "Enable Home Assistant integration capability"
             default y
             help
-                Enable the cap_home_assistant capability (ha_get_entities, ha_get_state,
+                Enable the cap_home_assistant capability (ha_get_entities, ha_get_state, ha_list_services,
                 ha_call_service, ha_search_entity) against a Home Assistant instance's REST
                 API. Off at runtime until "ha_enabled" and a base URL/token are configured
                 via the Web UI or /api/config.
